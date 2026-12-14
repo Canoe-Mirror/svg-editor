@@ -5,12 +5,17 @@ import { SvgDocument } from '../model/SvgDocument';
 import { Shape } from '../model/Shape';
 import { ShapeFactory } from '../model/ShapeFactory';
 import { SvgValue } from '../model/SvgValue';
+import type { PluginRegistry } from '../core/PluginRegistry';
 
 export class SvgReader {
   private warnings: string[] = [];
   private idCounter: Map<string, number> = new Map();
   private usedIds: Set<string> = new Set();
-  private factory = new ShapeFactory();
+  private factory: ShapeFactory;
+
+  constructor(registry: PluginRegistry) {
+    this.factory = new ShapeFactory(registry);
+  }
 
   read(filePath: string): { doc: SvgDocument; warnings: string[] } | string {
     let content: string;
@@ -115,20 +120,35 @@ export class SvgReader {
       return null;
     }
     let shape: Shape;
+    const dataKind = el.localName === 'g' ? el.getAttribute('data-kind') : null;
+    const id = this.ensureId(el);
     try {
-      shape = this.factory.create(el.localName, this.ensureId(el));
+      if (dataKind) {
+        try {
+          shape = this.factory.create(dataKind, id);
+        } catch {
+          this.warnings.push(`warning: ignored unsupported attribute data-kind on <${el.tagName}>`);
+          shape = this.factory.create('g', id);
+        }
+      } else {
+        shape = this.factory.create(el.localName, id);
+      }
     } catch (error) {
       if (!(error instanceof Error) || !error.message.startsWith('unknown shape type:')) throw error;
       this.warnings.push(`warning: skipped unsupported element <${el.tagName}> and its subtree`);
       return null;
     }
+    const extraAllowed = dataKind && shape.type === dataKind ? ['data-kind'] : [];
     const attributes = shape.allowedAttributes().filter(name => name !== 'text');
-    this.warnAttributes(el, ['id', ...attributes]);
+    this.warnAttributes(el, ['id', ...attributes, ...extraAllowed]);
     for (const name of attributes) {
       if (el.hasAttribute(name)) shape.setAttribute(name, el.getAttribute(name)!);
     }
     if (shape.isGroup()) {
       for (const child of this.parseChildren(el, depth)) shape.addChild(child);
+      if (dataKind && shape.type === dataKind && shape.type !== 'g') {
+        this.validateCompositeChildren(shape);
+      }
     } else {
       for (let i = 0; i < el.childNodes.length; i++) {
         if (el.childNodes[i].nodeType === 1) {
@@ -143,6 +163,21 @@ export class SvgReader {
     }
     shape.validate();
     return shape;
+  }
+
+  private validateCompositeChildren(shape: Shape): void {
+    if (shape.type === 'box') {
+      const id = shape.id;
+      const group = shape as import('../model/Group').Group;
+      const rect = group.children.find(c => c.id === `${id}-rect`);
+      const label = group.children.find(c => c.id === `${id}-label`);
+      if (!rect || rect.type !== 'rect') {
+        throw new Error(`box ${id} missing required child rect#${id}-rect`);
+      }
+      if (!label || label.type !== 'text') {
+        throw new Error(`box ${id} missing required child text#${id}-label`);
+      }
+    }
   }
 
   private parseChildren(el: Element, depth: number): Shape[] {

@@ -18,15 +18,26 @@ import { CommandParser } from '../parser/CommandParser';
 import { CommandToken } from '../parser/CommandToken';
 import { SvgSerializer } from '../io/SvgSerializer';
 import { SvgReader } from '../io/SvgReader';
+import type { PluginRegistry } from '../core/PluginRegistry';
+import { AttributeSetCommand } from '../command/AttributeSetCommand';
+import { createDefaultRegistry } from '../assembly';
 
 export class Editor {
   private doc: SvgDocument | null = null;
   private history: CommandHistory = new CommandHistory();
   private parser: CommandParser = new CommandParser();
   private serializer: SvgSerializer = new SvgSerializer();
-  private reader: SvgReader = new SvgReader();
+  private reader: SvgReader;
+  private factory: ShapeFactory;
+  private registry: PluginRegistry;
 
-  private factory: ShapeFactory = new ShapeFactory();
+  get _testRegistry(): PluginRegistry { return this.registry; }
+
+  constructor(registry?: PluginRegistry) {
+    this.registry = registry ?? createDefaultRegistry();
+    this.factory = new ShapeFactory(this.registry);
+    this.reader = new SvgReader(this.registry);
+  }
 
   handleLine(line: string): string | null {
     try {
@@ -72,7 +83,13 @@ export class Editor {
         if (typeof doc === 'string') return doc;
         return cmd === 'undo' ? this.history.undo() : this.history.redo();
       }
-      default: return `error: unknown command: ${cmd}`;
+      default: {
+        const plugin = this.registry.getCommand(cmd);
+        if (plugin) {
+          return plugin.execute(args, { doc: this.doc, history: this.history });
+        }
+        return `error: unknown command: ${cmd}`;
+      }
     }
   }
 
@@ -92,6 +109,7 @@ export class Editor {
     this.doc = new SvgDocument(w, h);
     this.history.clear();
     this.history.markIoBlocked();
+    this.notifyDecorators();
     return `canvas ${w}x${h} created`;
   }
 
@@ -104,6 +122,7 @@ export class Editor {
     this.doc = result.doc;
     this.history.clear();
     this.history.markIoBlocked();
+    this.notifyDecorators();
 
     const lines: string[] = [];
     for (const w of result.warnings) {
@@ -125,6 +144,7 @@ export class Editor {
     if (result.startsWith('error:')) return result;
     docOrErr.filePath = filePath;
     this.history.markIoBlocked();
+    this.notifySave();
     return result;
   }
 
@@ -168,6 +188,14 @@ export class Editor {
 
     const shape = this.factory.createFromArgs(type, id, params);
 
+    if (shape.isGroup()) {
+      for (const desc of shape.allDescendants()) {
+        if (docOrErr.hasId(desc.id)) {
+          return `error: id already exists: ${desc.id}`;
+        }
+      }
+    }
+
     const cmd = new CreateCommand(docOrErr, shape, container);
     return this.history.execute(cmd);
   }
@@ -179,6 +207,9 @@ export class Editor {
     this.checkArgs(args, 1, 1, 'delete <id>');
     const shape = docOrErr.findById(args[0]);
     if (!shape) return `error: no such shape: ${args[0]}`;
+
+    const err = this.checkStructuralChild(shape);
+    if (err) return err;
 
     const cmd = new DeleteCommand(docOrErr, shape);
     return this.history.execute(cmd);
@@ -220,6 +251,13 @@ export class Editor {
 
     const attr = args[1];
     const value = args[2];
+
+    for (const handler of this.registry.attributes) {
+      if (handler.handles(docOrErr, shape.id, attr)) {
+        const cmd = new AttributeSetCommand(docOrErr, handler, shape.id, attr, value);
+        return this.history.execute(cmd);
+      }
+    }
 
     if (!shape.allowedAttributes().includes(attr)) {
       return `error: unknown attribute: ${attr}`;
@@ -268,6 +306,10 @@ export class Editor {
     if (!shape) return `error: no such shape: ${args[0]}`;
     if (!shape.isGroup()) return `error: not a container: ${args[0]}`;
 
+    if (!shape.canUngroup()) {
+      return `error: cannot ungroup composite shape: ${args[0]}`;
+    }
+
     if (docOrErr.isTopLevel(shape)) {
       return `error: cannot ungroup top-level container: ${args[0]}`;
     }
@@ -288,6 +330,9 @@ export class Editor {
     const shape = docOrErr.findById(args[1]);
     if (!shape) return `error: no such shape: ${args[1]}`;
 
+    const err = this.checkStructuralChild(shape);
+    if (err) return err;
+
     const cmd = new AddtoCommand(docOrErr, container, shape);
     return this.history.execute(cmd);
   }
@@ -299,6 +344,9 @@ export class Editor {
     this.checkArgs(args, 1, 1, 'front <id>');
     const shape = docOrErr.findById(args[0]);
     if (!shape) return `error: no such shape: ${args[0]}`;
+
+    const err = this.checkStructuralChild(shape);
+    if (err) return err;
 
     const cmd = new FrontCommand(docOrErr, shape);
     return this.history.execute(cmd);
@@ -312,8 +360,19 @@ export class Editor {
     const shape = docOrErr.findById(args[0]);
     if (!shape) return `error: no such shape: ${args[0]}`;
 
+    const err = this.checkStructuralChild(shape);
+    if (err) return err;
+
     const cmd = new BackCommand(docOrErr, shape);
     return this.history.execute(cmd);
+  }
+
+  private checkStructuralChild(shape: Shape): string | null {
+    const parent = shape.parent;
+    if (parent && parent.isGroup() && !parent.canUngroup()) {
+      return `error: cannot modify structural child of composite: ${parent.id}`;
+    }
+    return null;
   }
 
   private handleTree(args: string[]): string {
@@ -321,7 +380,55 @@ export class Editor {
     const docOrErr = this.requireDoc();
     if (typeof docOrErr === 'string') return docOrErr;
 
-    return docOrErr.treeString(args[0]);
+    return this.treeString(docOrErr, args[0]);
+  }
+
+  private treeString(doc: SvgDocument, rootId?: string): string {
+    const decorators = Array.from(this.registry.decorators.values());
+
+    if (rootId) {
+      const shape = doc.findById(rootId);
+      if (!shape) return `error: no such shape: ${rootId}`;
+      return this.buildTree(doc, shape, '', true, decorators);
+    }
+
+    const rootLabel = this.decorateLabel(`svg (${doc.width}x${doc.height})`, null, doc, decorators);
+    const lines: string[] = [rootLabel];
+    const children = doc.children;
+    for (let i = 0; i < children.length; i++) {
+      const isLast = i === children.length - 1;
+      lines.push(this.buildTree(doc, children[i], '', isLast, decorators));
+    }
+    return lines.join('\n');
+  }
+
+  private buildTree(doc: SvgDocument, shape: Shape, prefix: string, isLast: boolean,
+    decorators: import('../core/TreeDecorator').TreeDecorator[]): string {
+    const connector = isLast ? '└── ' : '├── ';
+    const baseLabel = shape.treeLabel();
+    let line = prefix + connector + this.decorateLabel(baseLabel, shape, doc, decorators);
+
+    if (shape.isGroup()) {
+      const children = shape.children;
+      const childPrefix = prefix + (isLast ? '    ' : '│   ');
+      for (let i = 0; i < children.length; i++) {
+        const childIsLast = i === children.length - 1;
+        line += '\n' + this.buildTree(doc, children[i], childPrefix, childIsLast, decorators);
+      }
+    }
+
+    return line;
+  }
+
+  private decorateLabel(label: string, shape: Shape | null, doc: SvgDocument,
+    decorators: import('../core/TreeDecorator').TreeDecorator[]): string {
+    if (decorators.length === 0) return label;
+    const suffixes: string[] = [];
+    for (const d of decorators) {
+      const s = d.decorate(shape, doc);
+      if (s) suffixes.push(s);
+    }
+    return suffixes.length > 0 ? label + ' ' + suffixes.join(' ') : label;
   }
 
   private handleShow(args: string[]): string {
@@ -336,7 +443,7 @@ export class Editor {
   }
 
   private handleHelp(): string {
-    return [
+    const lines = [
       'Document commands:',
       '  init [w] [h]             — create new canvas (default 800x600)',
       '  read <file.svg>          — read SVG file',
@@ -365,10 +472,35 @@ export class Editor {
       '  tree [id]               — show structure tree',
       '  show <id>               — show shape details',
       '  help                    — this message',
-      '',
-      'Undo/Redo:',
-      '  undo                    — undo last edit',
-      '  redo                    — redo last undo',
-    ].join('\n');
+    ];
+
+    for (const [, plugin] of this.registry.commands) {
+      lines.push(`  ${plugin.helpText}`);
+    }
+
+    lines.push('');
+    lines.push('Undo/Redo:');
+    lines.push('  undo                    — undo last edit');
+    lines.push('  redo                    — redo last undo');
+
+    return lines.join('\n');
+  }
+
+  private notifyDecorators(): void {
+    for (const d of this.registry.decorators.values()) {
+      if ('onDocumentChange' in d && typeof (d as any).onDocumentChange === 'function') {
+        (d as any).onDocumentChange('init');
+      }
+    }
+  }
+
+  private notifySave(): void {
+    for (const d of this.registry.decorators.values()) {
+      if ('onSaveCapture' in d && typeof (d as any).onSaveCapture === 'function') {
+        (d as any).onSaveCapture(this.doc);
+      } else if ('onSave' in d && typeof (d as any).onSave === 'function') {
+        (d as any).onSave();
+      }
+    }
   }
 }

@@ -18,10 +18,12 @@ export class CreateCommand implements Command {
     if (this.container) {
       this.container.addChild(this.shape);
       this.doc.registerShape(this.shape);
-      return `${this.shape.type}#${this.shape.id} created in g#${this.container.id}`;
+      const suffix = this.shape.creationSummary();
+      return `${this.shape.type}#${this.shape.id} created${suffix} in g#${this.container.id}`;
     }
     this.doc.addChild(this.shape);
-    return `${this.shape.type}#${this.shape.id} created`;
+    const suffix = this.shape.creationSummary();
+    return `${this.shape.type}#${this.shape.id} created${suffix}`;
   }
 
   undo(): string {

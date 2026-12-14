@@ -4,8 +4,8 @@ import { Editor } from './Editor';
 export class Repl {
   private editor: Editor;
 
-  constructor() {
-    this.editor = new Editor();
+  constructor(editor: Editor) {
+    this.editor = editor;
   }
 
   start(): void {

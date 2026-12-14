@@ -77,6 +77,10 @@ export abstract class Shape {
     return false;
   }
 
+  creationSummary(): string {
+    return '';
+  }
+
   parentLabel(): string {
     if (this._parent) {
       return `g#${this._parent.id}`;

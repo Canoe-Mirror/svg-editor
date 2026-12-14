@@ -21,6 +21,10 @@ export class Group extends Shape {
     return true;
   }
 
+  canUngroup(): boolean {
+    return true;
+  }
+
   assertCanContain(shape: Shape): void {
     if (shape === this || (shape.isGroup() && shape.containsDescendant(this))) {
       throw new Error(`cannot move a container into itself or its descendant: ${shape.id}`);

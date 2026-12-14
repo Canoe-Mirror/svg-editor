@@ -7,8 +7,8 @@
     "build": "node node_modules/typescript/bin/tsc",
     "check": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "node --test --require ts-node/register tests/Editor.test.cjs",
-    "cli": "node -r ts-node/register src/index.ts",
-    "start": "node -r ts-node/register src/index.ts"
+    "cli": "node -r ts-node/register src/index-config.ts",
+    "start": "node -r ts-node/register src/index-config.ts"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.10",
