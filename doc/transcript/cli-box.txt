@@ -1,0 +1,16 @@
+# Box session — create box, attributes, structural protection, tree labels
+init
+create box n1 120 100 160 60 "Start"
+show n1
+tree
+set n1 fill #f5a623
+set n1 label "Process"
+show n1
+undo
+show n1
+redo
+create rect r2 0 0 50 50
+create box n2 300 200 140 50 "End"
+tree
+stats
+help

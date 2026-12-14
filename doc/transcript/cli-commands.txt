@@ -1,0 +1,9 @@
+# New command plugins session — stats and dir
+init
+create rect r1 10 20 100 50
+create circle c1 50 50 25
+create g grp
+create text t1 0 0 "hi" in grp
+stats
+tree
+help

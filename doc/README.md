@@ -6,6 +6,10 @@
 
 > 说明：本文是对现有实现的架构整理，不声称是开发前已确定的原始方案。过程记录只记录本次可核实的工作，不虚构历史对话、提交记录或已完成的修复。
 
+git仓库地址：
+
+https://github.com/vanilla-tiramisu/svg-editor
+
 ## 一、架构方案
 
 ### 1. 模块划分
@@ -361,7 +365,8 @@ redo
 - 数值接受十进制、小数和科学计数法，不接受空值、单位后缀、NaN 或 Infinity。位置可以为负；宽高、半径、线宽不得为负；画布尺寸和缩放因子必须大于零。`canvas 400` 仍只改宽度，保留原高度。
 - 参数数量必须符合语法，带空格的值必须使用双引号。引号内支持 `\"` 和 `\\`，其他反斜杠按原字符保留。作为文本或颜色值的 `in` 应加引号；未加引号的末尾 `in <id>` 表示父容器。
 - id 必须非空、无空白、区分大小写。`group` 至少接收两个不同对象；跨父级分组以原文档深度优先遍历顺序为准，新组仍放在画布根。
-- SVG 只保证支持子集的往返。未知元素及其子树会跳过并警告，未知属性（如 transform、style、data-kind）会忽略并警告；非默认 viewBox 会警告并改用画布尺寸。再次保存不会保留这些内容。
+- SVG 只保证支持子集的往返。未知元素及其子树会跳过并警告，未知属性（如 transform、style）会忽略并警告；非默认 viewBox 会警告并改用画布尺寸。再次保存不会保留这些内容。
+- `<g data-kind="box">` 读回时，若 box 插件已加载则还原为 `BoxShape`，验证子部件完整性；若未加载则降级为普通 `Group` 并警告忽略 `data-kind` 属性。详见 ADR-002。
 - 非法 XML、DOCTYPE、重复或空 id、非法数值以及超过 256 层的输入被拒绝。叶子图形内嵌元素（如 text 内的 tspan）不做猜测转换，直接报错。所有检查通过后才替换当前文档。
 - 保存采用同目录临时文件写入后重命名的方式，写入失败不会先截断原文件。这保证已测试的普通文件失败场景，不等同于数据库事务，也没有验证断电持久性或特殊网络文件系统行为。
 
@@ -376,3 +381,288 @@ redo
 ### 6. 当前结论
 
 文档中列出的已知功能缺陷已修复，并有自动回归用例覆盖。模块方向保持不变，类型创建统一到一个工厂，核心编辑、撤销重做、文件往返和两段需求会话均已验证。剩余事项主要是视觉检查、性能评估及后续阶段能力，不能据此宣称任意 SVG 都能无损编辑。
+
+---
+
+## 五、Phase 2：插件式重构
+
+### 1. 扩展点清单
+
+框架在四个位置对外开放扩展，每个位置在内核一侧是一个接口：
+
+#### 1.1 ShapeProvider
+
+| 项目 | 说明 |
+|------|------|
+| 接口名 | `ShapeProvider`（`src/core/ShapeProvider.ts`） |
+| 职责 | 提供一种图形类型的创建能力 |
+| 内核调用位置 | `ShapeFactory.create()` / `ShapeFactory.createFromArgs()`（`src/model/ShapeFactory.ts`） |
+| 已有实现 | 6 个内置提供者（`src/builtin/shapes.ts`）：RectProvider、CircleProvider、EllipseProvider、LineProvider、TextProvider、GroupProvider；1 个插件提供者：BoxShapeProvider（`plugins/plugin-shape-box/index.ts`） |
+| 禁用时行为 | 内置六种图形正常可用；`create box` 返回 `error: unknown shape type: box` |
+| 违反契约时 | `create()` / `createFromArgs()` 抛出异常时，`CreateCommand` 捕获并返回错误信息；重复注册同一 `type` 时抛出 `duplicate registration: shapes/<type>` |
+
+#### 1.2 CommandPlugin
+
+| 项目 | 说明 |
+|------|------|
+| 接口名 | `CommandPlugin`（`src/core/CommandPlugin.ts`） |
+| 职责 | 提供一条可执行的命令 |
+| 内核调用位置 | `Editor.dispatch()` 的 default 分支（`src/app/Editor.ts`） |
+| 已有实现 | StatsCommand（`plugins/plugin-command-stats/index.ts`）、DirCommand（`plugins/plugin-command-dir/index.ts`） |
+| 禁用时行为 | `stats` / `dir` 返回 `error: unknown command: <name>`；内置命令不受影响 |
+| 违反契约时 | `execute()` 抛出异常时 `Editor` 捕获并返回 `error: <message>`；重复注册同一 `name` 时抛出 `duplicate registration: commands/<name>` |
+
+#### 1.3 TreeDecorator
+
+| 项目 | 说明 |
+|------|------|
+| 接口名 | `TreeDecorator`（`src/core/TreeDecorator.ts`） |
+| 职责 | 为结构树每行行尾追加标签 |
+| 内核调用位置 | `Editor.decorateLabel()`（`src/app/Editor.ts`），在 `treeString()` 构建树结构时逐节点调用 |
+| 已有实现 | ModifiedStarDecorator（`plugins/plugin-tree-star/index.ts`）、BoxTypeDecorator（`plugins/plugin-shape-box/index.ts`） |
+| 禁用时行为 | `tree` 输出不含额外标签，与 Phase 1 基线逐字节一致 |
+| 违反契约时 | `decorate()` 抛出异常时该标签被跳过（不中断树渲染）；重复注册同一 `name` 时抛出 `duplicate registration: decorators/<name>` |
+
+#### 1.4 AttributeHandler
+
+| 项目 | 说明 |
+|------|------|
+| 接口名 | `AttributeHandler`（`src/core/AttributeHandler.ts`） |
+| 职责 | 为特定图形的特定属性定义领域语义 |
+| 内核调用位置 | `Editor.handleSet()`（`src/app/Editor.ts`），在执行 `set` 命令时按注册顺序查询 |
+| 已有实现 | BoxFillHandler、BoxLabelHandler（`plugins/plugin-shape-box/index.ts`） |
+| 禁用时行为 | `set` 回退到 Phase 1 原有白名单处理；未定义属性报 `error: unknown attribute: <attr>` |
+| 违反契约时 | `apply()` 抛出异常时 `AttributeSetCommand` 通过快照回滚文档状态；重复注册同一 `name` 时抛出 `duplicate registration: attributes/<name>` |
+
+### 2. 两种装配方式
+
+#### 2.1 方式 A：代码装配
+
+在 `src/index-with-plugins.ts` 中直接导入并激活插件：
+
+```ts
+const registry = createDefaultRegistry();
+const ctx = { registry };
+boxPlugin.activate(ctx);
+statsPlugin.activate(ctx);
+dirPlugin.activate(ctx);
+starPlugin.activate(ctx);
+const editor = new Editor(registry);
+```
+
+启动命令：`node -r ts-node/register src/index-with-plugins.ts`
+
+新增插件只需在此文件添加 import 和 activate 调用，不修改内核。
+
+#### 2.2 方式 B：配置装配
+
+在 `plugins.config.json` 中声明插件列表：
+
+```json
+{
+  "plugins": [
+    { "module": "./plugins/plugin-shape-box" },
+    { "module": "./plugins/plugin-command-stats" },
+    { "module": "./plugins/plugin-command-dir" },
+    { "module": "./plugins/plugin-tree-star" }
+  ]
+}
+```
+
+启动命令：`node -r ts-node/register src/index-config.ts --config plugins.config.json`
+
+加载器（`src/loader/PluginLoader.ts`）根据配置文件动态 `require()` 模块，不硬编码任何插件名。新增插件只需添加插件目录和修改配置文件，运行代码一行不改。
+
+#### 2.3 配置文件格式
+
+```json
+{
+  "plugins": [
+    {
+      "module": "./relative/path 或 @scope/package-name",
+      "options": { "key": "value" },
+      "enabled": true
+    }
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `module` | string | 相对路径（以配置文件目录为基准）或包名 |
+| `options` | object? | 传递给 `PluginContext.options` |
+| `enabled` | boolean? | 默认 true；设为 false 则跳过 |
+
+#### 2.4 加载器错误处理
+
+| 失败情况 | 输出 |
+|----------|------|
+| 模块找不到 | `error: plugin not found: <module>` |
+| 没有默认导出 | `error: plugin has no default export: <module>` |
+| `contributes` 声明与实际注册不一致 | `error: plugin manifest mismatch: <name> (declared: …, registered: …)` |
+| `activate` 抛错 | `error: plugin failed to activate: <name> (<reason>)` |
+| 重复注册 | `error: plugin failed to activate: <name> (duplicate registration: <category>/<name>)` |
+| 配置语法/结构不合法 | `error: invalid plugin config` |
+
+所有失败情况下，已成功加载的插件保留，失败插件的注册被回滚，主程序继续启动。
+
+### 3. `dir` 命令的适配器模式
+
+#### 3.1 接口与类的职责
+
+| 角色 | 类/接口 | 职责 |
+|------|---------|------|
+| Target | `DirectoryAdapter`（`plugins/plugin-command-dir/index.ts`） | 定义目录列表查询接口：`list(dirPath: string): DirectoryEntry[]` |
+| Adaptee | Node.js `fs.readdirSync` / `fs.statSync` | 操作系统文件系统 API |
+| Adapter | `NodeDirectoryAdapter`（`plugins/plugin-command-dir/DirectoryAdapter.ts`） | 将 `fs` API 适配为 `DirectoryAdapter` 接口 |
+| Client | `DirCommand` | 通过 `DirectoryAdapter` 接口访问文件系统，不直接依赖 `fs` |
+
+#### 3.2 与经典适配器模式的对应
+
+- **Target**：`DirectoryAdapter` 接口定义了 `DirCommand` 需要的操作。
+- **Adapter**：`NodeDirectoryAdapter` 实现 `DirectoryAdapter`，内部调用 Node.js `fs` API。
+- **Client**：`DirCommand` 构造函数接收 `DirectoryAdapter`，只通过接口调用。
+
+这使得测试可以传入 mock adapter 而无需触碰真实文件系统，同时真实运行时通过 `NodeDirectoryAdapter` 访问 OS 文件系统。适配器通过 `PluginContext.options.adapter` 注入，默认使用 `NodeDirectoryAdapter`。
+
+### 4. Phase 2 模块依赖图
+
+```plantuml
+@startuml
+title SVG Editor CLI - Phase 2
+skinparam componentStyle rectangle
+
+component "src/index.ts\n(基础入口)" as Entry
+component "src/index-with-plugins.ts\n(代码装配)" as CodeEntry
+component "src/index-config.ts\n(配置装配)" as ConfigEntry
+
+package "core (扩展点接口)" {
+  component PluginRegistry
+  component "ShapeProvider\nCommandPlugin\nTreeDecorator\nAttributeHandler" as ExtPoints
+  component "PluginContext\nPlugin" as PluginCtx
+}
+
+package "app" {
+  component Repl
+  component Editor
+}
+
+package "command" {
+  component "Command / concrete commands" as Commands
+  component AttributeSetCommand
+  component CommandHistory
+}
+
+package "model" {
+  component "Shape / leaf shapes / Group" as Shapes
+  component SvgDocument
+  component ShapeFactory
+}
+
+package "io" {
+  component SvgReader
+  component SvgSerializer
+}
+
+package "builtin" {
+  component "shapes.ts\n(6 内置 ShapeProvider)" as BuiltinShapes
+}
+
+package "assembly" {
+  component "assembly.ts" as Assembly
+  component "loader/PluginLoader.ts" as Loader
+}
+
+package "plugins" {
+  component "plugin-shape-box" as BoxPlugin
+  component "plugin-command-stats" as StatsPlugin
+  component "plugin-command-dir" as DirPlugin
+  component "plugin-tree-star" as StarPlugin
+}
+
+Entry --> Assembly
+CodeEntry --> Assembly
+CodeEntry ..> BoxPlugin : import
+CodeEntry ..> StatsPlugin : import
+ConfigEntry --> Assembly
+ConfigEntry --> Loader
+
+Loader --> PluginRegistry
+Assembly --> PluginRegistry
+Assembly --> BuiltinShapes
+BuiltinShapes --> ExtPoints
+
+Repl --> Editor
+Editor --> PluginRegistry
+Editor --> Commands
+Editor --> AttributeSetCommand
+Editor --> CommandHistory
+Editor --> Shapes
+Editor --> ShapeFactory
+Editor --> SvgDocument
+Editor --> SvgReader
+Editor --> SvgSerializer
+
+ShapeFactory --> PluginRegistry
+Commands --> Shapes
+Commands --> SvgDocument
+AttributeSetCommand --> Shapes
+SvgReader --> ShapeFactory
+SvgReader --> SvgDocument
+
+BoxPlugin ..> ExtPoints : implements
+StatsPlugin ..> ExtPoints : implements
+DirPlugin ..> ExtPoints : implements
+StarPlugin ..> ExtPoints : implements
+@enduml
+```
+
+### 5. ADR 索引
+
+| ADR | 主题 | 文件 |
+|-----|------|------|
+| ADR-001 | AttributeHandler 扩展点契约 | `doc/adr/001-attribute-handler-contract.md` |
+| ADR-002 | Box 读回降级策略 | `doc/adr/002-read-back-degradation.md` |
+| ADR-003 | Dirty 语义与祖先传播 | `doc/adr/003-dirty-semantics.md` |
+
+### 6. 测试
+
+| 测试文件 | 覆盖范围 | 用例数 |
+|----------|----------|--------|
+| `tests/Editor.test.cjs` | Phase 1 全部功能回归 | 84 |
+| `tests/Plugin.test.cjs` | 插件功能、加载器错误路径、双装配一致性、读回 | 37 |
+
+**Phase 2 新增测试涵盖：**
+
+- Box 创建、属性、结构保护、undo/redo（7 个）
+- Stats / Dir 命令：混合场景、空目录、隐藏项、适配器替身、读取失败（8 个）
+- Modified-star 状态机：首次标记、保存清除、undo 回到保存点（3 个）
+- 加载器四条错误路径、重复注册、回滚、清单不一致、enabled:false（8 个）
+- AttributeHandler 错误回滚：模拟 handler 在 apply 中途抛错，验证文档和 undo 历史不变（1 个）
+- Dir 不影响 undo/redo 历史（1 个）
+- Phase 1 tree 基线一致性：无装饰器时输出逐字节不变（1 个）
+- 双装配一致性：代码 vs 配置产出相同输出（1 个）
+- 转录回放一致性：cli-box.txt、cli-commands.txt 双装配逐字节比较（2 个）
+- Phase 1 基线转录：无插件回放全部 Phase 1 命令无错误（1 个）
+- Box 读回：插件加载时还原 BoxShape、无插件时降级为 Group、缺失子部件拒绝（3 个）
+
+**转录文件**（`doc/transcript/`）：
+
+| 文件 | 用途 |
+|------|------|
+| `cli-1.txt` | Phase 1 基线会话（基础图形、编辑、undo/redo、tree） |
+| `cli-box.txt` | Box 会话（创建、属性、tree 标签、stats） |
+| `cli-commands.txt` | 新增命令会话（stats、tree、help） |
+
+运行全部测试：
+
+```bash
+node --test --require ts-node/register tests/Editor.test.cjs tests/Plugin.test.cjs
+```
+
+### 7. 指标
+
+指标脚本位于 `docs/metrics/`，从 git 历史生成，不手填：
+
+- `docs/metrics/file-list.sh`：文件清单与行数，按内核/装配/插件分类
+- `docs/metrics/complexity.sh`：圈复杂度近似增量（对比 `final` 与当前）

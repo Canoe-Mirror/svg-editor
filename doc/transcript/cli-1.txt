@@ -1,0 +1,16 @@
+# Phase 1 baseline session — basic shapes, edit, undo/redo, tree, save
+init
+create rect r1 10 20 100 50
+create circle c1 200 200 30
+create text t1 50 50 "hello"
+tree
+set r1 fill #ff0000
+set r1 stroke blue
+show r1
+undo
+show r1
+redo
+create g container
+addto container r1
+tree
+help
