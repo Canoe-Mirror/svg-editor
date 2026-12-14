@@ -1,0 +1,48 @@
+﻿=== Cyclomatic Complexity Approximation ===
+Counting branching keywords (if/else/for/while/switch/case/catch/?)
+
+--- Current (p2) ---
+  plugins/plugin-command-dir/index.ts                       6 branches
+  plugins/plugin-command-stats/index.ts                     8 branches
+  plugins/plugin-shape-box/BoxShape.ts                      3 branches
+  plugins/plugin-shape-box/index.ts                         6 branches
+  plugins/plugin-tree-star/index.ts                        14 branches
+  src/app/Editor.ts                                       109 branches
+  src/app/Repl.ts                                           2 branches
+  src/assembly.ts                                           2 branches
+  src/builtin/shapes.ts                                     1 branches
+  src/command/AttributeSetCommand.ts                        6 branches
+  src/command/BackCommand.ts                                4 branches
+  src/command/CommandHistory.ts                             7 branches
+  src/command/CreateCommand.ts                              3 branches
+  src/command/DeleteCommand.ts                              1 branches
+  src/command/FrontCommand.ts                               4 branches
+  src/command/GroupCommand.ts                               9 branches
+  src/command/MoveCommand.ts                                3 branches
+  src/command/ScaleCommand.ts                               1 branches
+  src/command/SetCommand.ts                                 4 branches
+  src/command/ShapeSnapshot.ts                              5 branches
+  src/command/UngroupCommand.ts                             9 branches
+  src/core/PluginContext.ts                                 1 branches
+  src/core/PluginRegistry.ts                                5 branches
+  src/index-config.ts                                       3 branches
+  src/index-with-plugins.ts                                 1 branches
+  src/io/SvgReader.ts                                      48 branches
+  src/io/SvgSerializer.ts                                   3 branches
+  src/loader/PluginLoader.ts                               32 branches
+  src/model/Circle.ts                                      15 branches
+  src/model/Ellipse.ts                                     17 branches
+  src/model/Group.ts                                       18 branches
+  src/model/Line.ts                                        17 branches
+  src/model/Rect.ts                                        17 branches
+  src/model/Shape.ts                                       24 branches
+  src/model/ShapeFactory.ts                                 4 branches
+  src/model/SvgDocument.ts                                 25 branches
+  src/model/SvgValue.ts                                     7 branches
+  src/model/TextShape.ts                                   12 branches
+  src/parser/CommandParser.ts                              15 branches
+
+--- Comparison ---
+  final (Phase 1): 347 branches
+  p2 (Phase 2):   471 branches
+  Increment:       +124 branches

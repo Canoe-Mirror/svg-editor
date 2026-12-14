@@ -1,0 +1,66 @@
+﻿=== File List and Line Counts ===
+
+--- Kernel (src/core/, src/model/, src/command/, src/app/, src/io/) ---
+  src/app/Editor.ts                                        506 lines
+  src/app/Repl.ts                                           36 lines
+  src/command/AddtoCommand.ts                               34 lines
+  src/command/AttributeSetCommand.ts                        57 lines
+  src/command/BackCommand.ts                                40 lines
+  src/command/Command.ts                                     4 lines
+  src/command/CommandHistory.ts                             56 lines
+  src/command/CreateCommand.ts                              38 lines
+  src/command/DeleteCommand.ts                              30 lines
+  src/command/FrontCommand.ts                               40 lines
+  src/command/GroupCommand.ts                               65 lines
+  src/command/MoveCommand.ts                                36 lines
+  src/command/ScaleCommand.ts                               27 lines
+  src/command/SetCommand.ts                                 36 lines
+  src/command/ShapeSnapshot.ts                              24 lines
+  src/command/UngroupCommand.ts                             60 lines
+  src/core/AttributeHandler.ts                               7 lines
+  src/core/CommandPlugin.ts                                 13 lines
+  src/core/PluginContext.ts                                 11 lines
+  src/core/PluginRegistry.ts                                63 lines
+  src/core/ShapeProvider.ts                                  7 lines
+  src/core/TreeDecorator.ts                                  7 lines
+  src/core/index.ts                                          6 lines
+  src/io/SvgReader.ts                                      206 lines
+  src/io/SvgSerializer.ts                                   25 lines
+  src/model/Circle.ts                                       85 lines
+  src/model/Ellipse.ts                                      86 lines
+  src/model/Group.ts                                       159 lines
+  src/model/Line.ts                                         92 lines
+  src/model/Rect.ts                                         91 lines
+  src/model/Shape.ts                                       145 lines
+  src/model/ShapeFactory.ts                                 22 lines
+  src/model/SvgDocument.ts                                 161 lines
+  src/model/SvgValue.ts                                     41 lines
+  src/model/TextShape.ts                                    88 lines
+
+--- Built-in (src/builtin/) ---
+  src/builtin/shapes.ts                                     77 lines
+
+--- Assembly (src/assembly.ts, src/loader/, src/index*.ts) ---
+  src/assembly.ts                                           13 lines
+  src/index-with-plugins.ts                                 27 lines
+  src/index-config.ts                                       26 lines
+  src/loader/PluginLoader.ts                               193 lines
+
+--- Plugins (plugins/) ---
+  plugins/plugin-command-dir/DirectoryAdapter.ts            16 lines
+  plugins/plugin-command-dir/index.ts                       54 lines
+  plugins/plugin-command-dir/package.json                    8 lines
+  plugins/plugin-command-stats/index.ts                     54 lines
+  plugins/plugin-command-stats/package.json                  8 lines
+  plugins/plugin-shape-box/BoxShape.ts                      68 lines
+  plugins/plugin-shape-box/index.ts                         84 lines
+  plugins/plugin-shape-box/package.json                     10 lines
+  plugins/plugin-tree-star/index.ts                         71 lines
+  plugins/plugin-tree-star/package.json                      8 lines
+
+=== Summary ===
+  Kernel:     2404 lines
+  Built-in:     77 lines
+  Assembly:    259 lines
+  Plugins:     347 lines
+  Total:      3087 lines

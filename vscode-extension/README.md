@@ -27,7 +27,7 @@ vscode-extension/
 └── screenshots/                   # 文件标记、大纲及联合验收截图
 ```
 
-`SvgOutlineParser` 可以在普通 Node 环境独立测试。`SvgOutlineProvider` 将解析结果转换为 VS Code 的 `DocumentSymbol`。[A.3 设计分析](../doc/README.md#五phase-2-a3-vs-code-扩展分析与提交)
+`SvgOutlineParser` 可以在普通 Node 环境独立测试。`SvgOutlineProvider` 将解析结果转换为 VS Code 的 `DocumentSymbol`。[A.3 设计分析](../doc/README.md#一vs-code-扩展分析与提交)
 
 ## 安装与启动
 
@@ -86,3 +86,33 @@ code --user-data-dir="$testProfile" --disable-extensions --disable-workspace-tru
 - **点击定位**：`DocumentSymbol.range` 覆盖整个元素，`selectionRange` 覆盖标签名；VSCode 依据 `selectionRange` 定位。
 - **编辑自动更新**：`DocumentSymbolProvider` 由 VSCode 在文档变化时自动重新调用，`provideDocumentSymbols` 每次基于当前文本重新解析，无需手动监听变更。
 - **容错**：`saxes` 在 XML 不完整时触发 `error` 事件而非抛异常；解析器捕获后置空大纲。未闭合元素残留于栈时同样返回空树，扩展不会崩溃。
+
+## 与分工 A 的集成
+
+A 负责的 SVG 文件标记（`FileDecorationProvider`）在同一扩展工程的 `activate()` 中另行注册，两个 provider 共用 `package.json` 与 `src/extension.ts` 入口。集成后打开 SVG 文件应同时看到：`[]` 文件标记 + Outline 大纲。
+
+## Phase 1 代码复用性评估（A.3 分工 B 负责部分）
+
+对 Phase 1 的三类代码逐一评估能否用于 VSCode 扩展：
+
+### 1. 解析代码（`src/io/SvgReader.ts`）——不可直接复用
+
+`SvgReader` 把 SVG 文本解析成严格的领域模型（`Shape` 树），但它有三点与大纲需求冲突：
+
+- **目标不同**：它服务于"编辑后能无损存回"，会跳过未知元素、警告不支持的属性、拒绝非默认 `viewBox`、自动补 id；而大纲要求忠实展示所有元素（含未知元素、无 id 元素），不能过滤或补全。复用它会导致大纲与源码不一致。
+- **IO 耦合**：它从文件路径 `fs.readFileSync` 读取并返回错误字符串；大纲拿到的是 `vscode.TextDocument` 的文本内容，没有文件路径 IO。
+- **无位置信息**：它只构建图形对象，不保留每个元素在源码中的行列位置；而大纲的核心需求就是"点击节点定位源码"。
+
+**实际做法**：复用其底层技术选择——仓库已依赖的 `saxes` 解析器（Phase 1 用它做严格校验），但重新实现一套面向大纲的轻量解析（`SvgOutlineParser`），只提取标签名、id 和位置，不做领域建模与校验。
+
+### 2. 模型代码（`src/model/*`）——不可复用
+
+`Shape` / `Group` / `Rect` 等是封装了几何属性与编辑行为的领域模型，字段私有、带 `move`/`scale`/`validate` 等方法。大纲只需要"名称 + 层级 + 位置"三样东西，套用这套模型会带来大量无关状态（fill、坐标、撤销相关），且它同样不记录源码位置。**实际做法**：另定义极简的 `OutlineNode`（见 `OutlineNode.ts`）。
+
+### 3. 遍历代码（`SvgDocument.orderedShapes()` / `allDescendants()` / `buildTree()`）——思路可借鉴，代码不可复用
+
+`allDescendants()` 与 `buildTree()` 的递归深度优先遍历思路与大纲一致，可借鉴。但它们绑定在 `Shape`/`Group` 类型上、产出的是缩进文本树（`treeLabel()` 字符串），而大纲需要产出 `OutlineNode` 树并携带范围信息。因此**算法思路复用、代码不复用**：在 `SvgOutlineParser` 中通过 `stack` 在 `opentagstart`/`closetag` 事件里即时建树，等价于一次深度优先遍历，但未调用任何 Phase 1 的类。
+
+### 结论
+
+Phase 1 中真正复用的只有**依赖库 `saxes`（位置事件）**和**递归遍历的设计思路**；解析、模型、遍历三类源码均因"目标、IO 形态、位置信息"差异而不适合直接搬进 VSCode 扩展。这也说明 Phase 1 的模型层与 IO 层耦合较紧，若一开始就为解析保留"仅产出语法树 + 位置"的独立层，此处复用会更充分。

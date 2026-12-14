@@ -10,8 +10,9 @@ cd "$(git rev-parse --show-toplevel)"
 BASE_REF="${1:-final}"
 
 count_branches() {
-  # Count if/else/for/while/switch/case/catch/? (ternary) as branch points
-  grep -cE '\b(if|else|for|while|switch|case|catch)\b|\?' "$1" 2>/dev/null || echo 0
+  local n
+  n=$(grep -cE '\b(if|else|for|while|switch|case|catch)\b|\?' "$1" 2>/dev/null) || n=0
+  echo "$n"
 }
 
 echo "=== Cyclomatic Complexity Approximation ==="
@@ -42,7 +43,7 @@ done
 if git rev-parse "$BASE_REF" >/dev/null 2>&1; then
   base_total=0
   for f in $(git ls-tree -r --name-only "$BASE_REF" -- src/ | grep '\.ts$'); do
-    c=$(git show "$BASE_REF:$f" 2>/dev/null | grep -cE '\b(if|else|for|while|switch|case|catch)\b|\?' || echo 0)
+    c=$(git show "$BASE_REF:$f" 2>/dev/null | grep -cE '\b(if|else|for|while|switch|case|catch)\b|\?') || c=0
     base_total=$((base_total + c))
   done
   printf "  %s (Phase 1): %d branches\n" "$BASE_REF" "$base_total"
